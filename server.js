@@ -10,6 +10,14 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const INDEX_PATH = path.join(__dirname, 'index.html');
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const MIME_TYPES = {
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 /** @type {Map<string, Map<string, { id: string, isHost: boolean, presence: Record<string, any>, send: (obj: any) => void, close: () => void }>>} */
@@ -25,34 +33,74 @@ function mergePresence(target, patch) {
 
 function encodeFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
-  let header;
+  const hLen = len < 126 ? 2 : len < 65536 ? 4 : 10;
+  const out = Buffer.allocUnsafe(hLen + len);
+  out[0] = 0x80 | opcode;
   if (len < 126) {
-    header = Buffer.allocUnsafe(2);
-    header[0] = 0x80 | opcode;
-    header[1] = len;
+    out[1] = len;
   } else if (len < 65536) {
-    header = Buffer.allocUnsafe(4);
-    header[0] = 0x80 | opcode;
-    header[1] = 126;
-    header.writeUInt16BE(len, 2);
+    out[1] = 126;
+    out.writeUInt16BE(len, 2);
   } else {
-    header = Buffer.allocUnsafe(10);
-    header[0] = 0x80 | opcode;
-    header[1] = 127;
-    header.writeBigUInt64BE(BigInt(len), 2);
+    out[1] = 127;
+    out.writeBigUInt64BE(BigInt(len), 2);
   }
-  return Buffer.concat([header, payloadBuf]);
+  payloadBuf.copy(out, hLen);
+  return out;
+}
+
+function encodeTextFrame(obj) {
+  return encodeFrame(0x1, Buffer.from(JSON.stringify(obj), 'utf8'));
+}
+
+const staticCache = new Map();
+function serveCachedFile(filePath, contentType, req, res) {
+  let cached = staticCache.get(filePath);
+  if (!cached) {
+    try {
+      const stat = fs.statSync(filePath);
+      const data = fs.readFileSync(filePath);
+      const etag = `"${stat.size}-${Math.floor(stat.mtimeMs).toString(36)}"`;
+      cached = { data, etag, contentType };
+      staticCache.set(filePath, cached);
+    } catch {
+      res.writeHead(404);
+      res.end('Not found');
+      return;
+    }
+  }
+  if (req.headers['if-none-match'] === cached.etag) {
+    res.writeHead(304, { ETag: cached.etag, 'Cache-Control': 'no-cache' });
+    res.end();
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': cached.contentType,
+    'Content-Length': cached.data.length,
+    ETag: cached.etag,
+    'Cache-Control': 'no-cache',
+  });
+  res.end(cached.data);
 }
 
 function attachWs(socket, onMessage, onClose) {
   let buf = Buffer.alloc(0);
   let closed = false;
+  let alive = true;
   let fragChunks = null;
 
-  function sendRaw(opcode, payload) {
+  function sendRawBuf(frameBuf) {
     if (closed || socket.destroyed) return;
+    try {
+      socket.write(frameBuf);
+    } catch {
+      close();
+    }
+  }
+
+  function sendRaw(opcode, payload) {
     const data = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload;
-    socket.write(encodeFrame(opcode, data));
+    sendRawBuf(encodeFrame(opcode, data));
   }
 
   function close() {
@@ -115,12 +163,17 @@ function attachWs(socket, onMessage, onClose) {
         return;
       }
       if (opcode === 0x9) {
+        alive = true;
         sendRaw(0xA, payload);
         continue;
       }
-      if (opcode === 0xA) continue;
+      if (opcode === 0xA) {
+        alive = true;
+        continue;
+      }
 
       if (opcode === 0x1 || opcode === 0x0) {
+        alive = true;
         if (!fin) {
           fragChunks = fragChunks ? Buffer.concat([fragChunks, payload]) : payload;
           continue;
@@ -137,7 +190,20 @@ function attachWs(socket, onMessage, onClose) {
 
   return {
     send(obj) {
-      sendRaw(0x1, JSON.stringify(obj));
+      sendRawBuf(encodeTextFrame(obj));
+    },
+    sendFrame: sendRawBuf,
+    ping() {
+      if (closed) return;
+      if (!alive) {
+        close();
+        return;
+      }
+      alive = false;
+      sendRaw(0x9, Buffer.alloc(0));
+    },
+    backlog() {
+      return socket.writableLength;
     },
     close,
   };
@@ -145,6 +211,11 @@ function attachWs(socket, onMessage, onClose) {
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+  if (urlPath === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('ok');
+    return;
+  }
   if (urlPath === '/bma-config.json') {
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
@@ -154,16 +225,17 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (urlPath === '/' || urlPath === '/index.html') {
-    fs.readFile(INDEX_PATH, (err, data) => {
-      if (err) {
-        res.writeHead(500);
-        res.end('Missing index.html');
-        return;
-      }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(data);
-    });
+    serveCachedFile(INDEX_PATH, 'text/html; charset=utf-8', req, res);
     return;
+  }
+  if (urlPath.startsWith('/public/')) {
+    const rel = path.normalize(urlPath.slice('/public/'.length)).replace(/^([/\\])+/, '');
+    const filePath = path.resolve(PUBLIC_DIR, rel);
+    if (filePath.startsWith(PUBLIC_DIR + path.sep)) {
+      const ext = path.extname(filePath).toLowerCase();
+      serveCachedFile(filePath, MIME_TYPES[ext] || 'application/octet-stream', req, res);
+      return;
+    }
   }
   res.writeHead(404);
   res.end('Not found');
@@ -177,6 +249,7 @@ server.on('upgrade', (req, socket) => {
     return;
   }
   const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
+  socket.setNoDelay(true);
   socket.write(
     'HTTP/1.1 101 Switching Protocols\r\n' +
       'Upgrade: websocket\r\n' +
@@ -197,6 +270,10 @@ server.on('upgrade', (req, socket) => {
         return;
       }
       if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'ping') {
+        conn.send({ t: 'pong' });
+        return;
+      }
 
       if (msg.t === 'join' && !peerEntry) {
         const roomName = String(msg.room || '').slice(0, 48);
@@ -223,6 +300,11 @@ server.on('upgrade', (req, socket) => {
             conn.close();
             return;
           }
+          if (room.size >= 16) {
+            conn.send({ t: 'err', code: 'room_full' });
+            conn.close();
+            return;
+          }
         }
 
         const id = 'p' + nextPeerSeq++;
@@ -232,14 +314,18 @@ server.on('upgrade', (req, socket) => {
           isHost,
           presence: {},
           send: conn.send,
+          sendFrame: conn.sendFrame,
+          ping: conn.ping,
+          backlog: conn.backlog,
           close: conn.close,
         };
         room.set(id, peerEntry);
 
         const list = [...room.values()].map(p => ({ peer: p.id, presence: p.presence }));
         conn.send({ t: 'init', selfId: id, peers: list });
+        const joinFrame = encodeTextFrame({ t: 'join', peer: id, presence: {} });
         for (const p of room.values()) {
-          if (p.id !== id) p.send({ t: 'join', peer: id, presence: {} });
+          if (p.id !== id) p.sendFrame(joinFrame);
         }
         return;
       }
@@ -248,13 +334,18 @@ server.on('upgrade', (req, socket) => {
         mergePresence(peerEntry.presence, msg.patch);
         const room = rooms.get(currentRoom);
         if (!room) return;
+        const keys = Object.keys(msg.patch);
+        const snapOnly = keys.length === 1 && keys[0] === 'sn';
         const inputOnly =
           !peerEntry.isHost &&
-          Object.keys(msg.patch).every(k => k === 'in' || k === 'a' || k === 'pc');
+          keys.every(k => k === 'in' || k === 'a' || k === 'pc' || k === 'k' || k === 'pc2');
+        const frameBuf = encodeTextFrame({ t: 'pr', peer: peerEntry.id, patch: msg.patch });
         for (const p of room.values()) {
           if (p.id === peerEntry.id) continue;
           if (inputOnly && !p.isHost) continue;
-          p.send({ t: 'pr', peer: peerEntry.id, patch: msg.patch });
+          // drop stale snapshots for a client whose connection is backed up, so it catches up instead of lagging further
+          if (snapOnly && p.backlog() > 65536) continue;
+          p.sendFrame(frameBuf);
         }
       }
     },
@@ -263,15 +354,24 @@ server.on('upgrade', (req, socket) => {
       const room = rooms.get(currentRoom);
       if (!room) return;
       room.delete(peerEntry.id);
-      for (const p of room.values()) {
-        p.send({ t: 'left', peer: peerEntry.id });
+      if (room.size === 0) {
+        rooms.delete(currentRoom);
+      } else {
+        const leftFrame = encodeTextFrame({ t: 'left', peer: peerEntry.id });
+        for (const p of room.values()) p.sendFrame(leftFrame);
       }
-      if (room.size === 0) rooms.delete(currentRoom);
       peerEntry = null;
       currentRoom = null;
     },
   );
 });
+
+const hbTimer = setInterval(() => {
+  for (const room of rooms.values()) {
+    for (const p of room.values()) p.ping();
+  }
+}, 25000);
+hbTimer.unref?.();
 
 server.listen(PORT, () => {
   console.log(`Mini Battle Arena server running at http://localhost:${PORT}`);
