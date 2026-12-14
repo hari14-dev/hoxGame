@@ -344,7 +344,7 @@ server.on('upgrade', (req, socket) => {
           if (p.id === peerEntry.id) continue;
           if (inputOnly && !p.isHost) continue;
           // drop stale snapshots for a client whose connection is backed up, so it catches up instead of lagging further
-          if (snapOnly && p.backlog() > 65536) continue;
+          if (snapOnly && p.backlog() > 4096) continue;
           p.sendFrame(frameBuf);
         }
       }
