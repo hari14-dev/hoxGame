@@ -1,9 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Mini Battle Arena</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><text y='50' font-size='52'>⚔️</text></svg>">
-<meta name="description" content="Mini Battle Arena is a party game with 71 short 3D & 2D mini-games. Play solo against bots or online with friends using a room link — no account needed.">
+<meta name="description" content="Mini Battle Arena is a party game with 71 short 3D & 2D mini-games. Play solo against bots, Quick Play online, or with friends using a room code.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<meta name="theme-color" content="#1e1b3f">
+<meta name="mba-ws" content="">
+<link rel="manifest" href="./public/manifest.webmanifest">
+<script type="importmap">{"imports":{"three":"./public/vendor/three/three.module.min.js"}}</script>
 <style>
 :root{--bg:#1e1b3f;--ink:#fff7e6;--pink:#ff5d73;--sun:#ffd23f;--sky:#3ec6ff;--mint:#6ee7a0}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:none;user-select:none}
@@ -75,7 +78,7 @@ button.g{background:#fff7e6;box-shadow:0 4px 0 #b9ad98}
 <div id="ov">
 <h1>MINI BATTLE ARENA</h1>
 <p class="sub">71 party mini-games in 3D! Play solo vs bots or online with friends using a room link.</p>
-<div class="ov-card"><button id="net" style="background:#6ee7a0;box-shadow:0 4px 0 #2f9c63">🌐 Play with friends</button><button id="btest" style="background:#a78bfa;color:#111;box-shadow:0 4px 0 #6d28d9">🧪 Test Modes</button><button id="rnd">🎲 Surprise me</button><button class="g" id="v3d" title="Switch between 3D Diorama and Classic 2D">🧊 3D: Loading…</button></div>
+<div class="ov-card"><button id="qplay" style="background:#3ec6ff;color:#111;box-shadow:0 4px 0 #14749c">⚡ Quick Play</button><button id="net" style="background:#6ee7a0;box-shadow:0 4px 0 #2f9c63">🌐 Play with friends</button><button id="btest" style="background:#a78bfa;color:#111;box-shadow:0 4px 0 #6d28d9">🧪 Test Modes</button><button id="rnd">🎲 Surprise me</button><button class="g" id="v3d" title="Switch between 3D Diorama and Classic 2D">🧊 3D: Loading…</button></div>
 <div class="ov-card" style="font-size:13px"><button class="g" id="mn" aria-label="Fewer players" style="padding:5px 11px">−</button><span class="n" id="pn" style="font-size:20px">4</span><span>players</span><button class="g" id="pp" aria-label="More players" style="padding:5px 11px">+</button><label>Time <select id="sdur" aria-label="Round seconds" style="padding:6px 10px"><option value="30">30s</option><option value="45">45s</option><option value="60" selected>60s</option><option value="90">90s</option><option value="120">120s</option><option value="180">180s</option></select></label><button class="g" id="mycol" style="padding:6px 11px">🎨 Color</button><select id="myhat" aria-label="3D Hat" style="padding:6px 10px"><option value="0">🎩 No Hat</option><option value="1">👒 Straw Hat</option><option value="2">🥷 Ninja Band</option><option value="3">🧢 Cap</option><option value="4">😈 Horns</option><option value="5">😇 Halo</option><option value="6">🕶️ Shades</option><option value="7">🎩 Top Hat</option></select><label><input type="checkbox" id="twop"> 2P Keys</label><label><input type="checkbox" id="teamschk"> 🔴🔵 Teams</label><button class="g" id="mute" style="padding:6px 11px">🔊 SFX</button><button class="g" id="bgm" style="padding:6px 11px">🎵 Beat: OFF</button></div>
 <div class="ov-card" style="flex-direction:column;gap:8px"><div class="row" style="align-items:center;width:100%"><input id="msearch" placeholder="🔍 Search 71 modes..." aria-label="Search modes"><div class="cats" id="cats">
 <button class="cat on" data-cat="all">All (71)</button>
@@ -104,6 +107,7 @@ button.g{background:#fff7e6;box-shadow:0 4px 0 #b9ad98}
 <button class="m" data-m="meteor" data-cat="chaos">☄️ Meteor Scramble<small>dodge rocks, grab stars</small></button>
 <button class="m" data-m="crown" data-cat="battle">👑 Crown Chaos<small>wear the crown</small></button>
 <button class="m" data-m="blast" data-cat="battle">💥 Blast Buddies<small>drop bombs, grab gems</small></button></div></div>
+<div class="row" style="font-size:11px;opacity:.8"><button class="cat" id="bpriv">🔒 Privacy &amp; Safety</button></div>
 </div>
 <div id="testov" style="display:none">
 <h2 style="margin:0;color:var(--sun)">🧪 Mode Playtester</h2>
@@ -115,7 +119,7 @@ button.g{background:#fff7e6;box-shadow:0 4px 0 #b9ad98}
 <div class="row"><button id="tgo" style="background:var(--mint);box-shadow:0 5px 0 #2f9c63">🚀 Start Test</button><button class="g" id="tback">Back</button></div>
 </div>
 <div id="res" style="display:none" class=""></div>
-<div id="lob" style="display:none"></div><div id="nres" style="display:none"></div><div id="toast"></div>
+<div id="lob" style="display:none"></div><div id="nres" style="display:none"></div><div id="privov" style="display:none;position:fixed;inset:0;background:#121029eb;z-index:8;align-items:center;justify-content:center;padding:18px"><div class="ov-card" style="flex-direction:column;max-width:440px;padding:18px;background:#1e1b3f"><h2 style="margin:0;color:var(--sun)">Privacy &amp; Safety</h2><p class="sub">No account, login, email, or personal tracking required. Only your chosen display name, color, hat, and sound preferences are saved locally in your browser. Online rooms use preset emotes only (no free-text chat).</p><button id="privok">Got it</button></div></div><div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id),STAGE=$('stage'),C=$('c'),FG=C.getContext('2d'),GL=$('gl'),HUDC=$('hud2d'),HUDG=HUDC.getContext('2d'),W=800,H=480;
 let g=FG,E3D=null,USE3D=true;
@@ -3076,6 +3080,9 @@ function ensurePeerJS(){if(window.Peer)return Promise.resolve();if(!peerJsReady)
 async function detectWsUrl(){
  const q=new URLSearchParams(location.search).get('ws');
  if(q)return q;
+ const metaWs=document.querySelector('meta[name="mba-ws"]')?.getAttribute('content')?.trim();
+ if(window.MBA_WS_URL)return window.MBA_WS_URL;
+ if(metaWs)return metaWs;
  if(location.protocol==='http:'||location.protocol==='https:'){
   const wsDef=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws';
   for(let attempt=0;attempt<2;attempt++){
@@ -3083,7 +3090,7 @@ async function detectWsUrl(){
     const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),12000);
     const r=await fetch('./bma-config.json',{cache:'no-store',signal:ctl.signal});
     clearTimeout(t);
-    if(r.ok){const d=await r.json();if(d&&d.ws)return wsDef}
+    if(r.ok){const d=await r.json();if(d&&d.wsUrl)return d.wsUrl;if(d&&d.ws)return wsDef}
     if(r.status===404)return null;
    }catch(e){}
    if(attempt===0)await new Promise(r=>setTimeout(r,800));
@@ -3102,14 +3109,14 @@ function makeEmitter(){
  };
 }
 
-function joinWsRoom(wsUrl,roomName,isHost,onDrop,onHostChange){
+function joinWsRoom(wsUrl,roomName,isHost,onDrop,onHostChange,joinOpts){
  return new Promise((resolve,reject)=>{
   let ws,myId=null,closed=false,settled=false,pingTimer=null,pingAt=0,hostFlag=!!isHost;
   const peersMap=new Map(),em=makeEmitter();
   try{ws=new WebSocket(wsUrl)}catch(e){return reject({code:'ws_error'})}
   const timer=setTimeout(()=>{if(!settled){settled=true;try{ws.close()}catch(e){}reject({code:'timeout'})}},15000);
   ws.onopen=()=>{
-   ws.send(JSON.stringify({t:'join',room:roomName,host:hostFlag}));
+   ws.send(JSON.stringify({t:'join',room:roomName,host:hostFlag,quick:!!(joinOpts&&joinOpts.quick),resumeToken:(joinOpts&&joinOpts.resumeToken)||''}));
    pingTimer=setInterval(()=>{if(ws&&ws.readyState===1)try{pingAt=performance.now();ws.send('{"t":"ping"}')}catch(e){}},2000);
   };
   ws.onmessage=ev=>{
@@ -3121,8 +3128,13 @@ function joinWsRoom(wsUrl,roomName,isHost,onDrop,onHostChange){
     return;
    }
    if(m.t==='init'){
-    myId=m.selfId;api.srvSim=!!m.srvSim;peersMap.clear();
-    for(const p of m.peers)peersMap.set(p.peer,{peer:p.peer,isMe:p.peer===myId,sameTab:p.peer===myId,presence:p.presence||{}});
+    myId=m.selfId;api.srvSim=!!m.srvSim;api.roomCode=m.roomCode||'';api.resumeToken=m.resumeToken||'';api.isPublic=!!m.isPublic;
+    peersMap.clear();
+    for(const p of m.peers){
+     peersMap.set(p.peer,{peer:p.peer,isMe:p.peer===myId,sameTab:p.peer===myId,presence:p.presence||{}});
+     if(p.peer===myId&&p.presence&&p.presence.host)hostFlag=true;
+    }
+    api.isHost=hostFlag;
     if(m.srvPresence)peersMap.set('__srv__',{peer:'__srv__',isMe:false,sameTab:false,presence:m.srvPresence});
     if(!settled){settled=true;clearTimeout(timer);resolve(api)}
     em.fire();return;
@@ -3138,7 +3150,7 @@ function joinWsRoom(wsUrl,roomName,isHost,onDrop,onHostChange){
     return;
    }
    if(m.t==='host'){
-    hostFlag=(m.peer===myId);
+    hostFlag=(m.peer===myId);api.isHost=hostFlag;
     for(const q of peersMap.values()){
      if(q.peer===m.peer){q.presence.host=1;if(m.cfg)q.presence.cfg=m.cfg}
      else delete q.presence.host;
@@ -3155,7 +3167,7 @@ function joinWsRoom(wsUrl,roomName,isHost,onDrop,onHostChange){
   ws.onerror=()=>{clearTimeout(timer);clearInterval(pingTimer);if(!settled){settled=true;reject({code:'ws_unreachable'})}};
   ws.onclose=()=>{clearTimeout(timer);clearInterval(pingTimer);if(!settled){settled=true;reject({code:'ws_closed'})}else if(!closed){onDrop&&onDrop('Disconnected from room server.')}};
   const api={
-   srvSim:false,
+   srvSim:false,isHost:hostFlag,roomCode:'',resumeToken:'',isPublic:false,
    peers:()=>[...peersMap.values()],
    onPeers:fn=>em.add(fn),
    presence(patch){
@@ -3299,16 +3311,24 @@ const getMe=()=>{const m=NET.room&&NET.room.peers().find(q=>q.isMe&&q.sameTab);r
 const hostPeer=()=>NET.room&&NET.room.peers().find(q=>q.presence.host);
 const mkCode=()=>Array(4).fill(0).map(()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[rr(0,24)]).join('');
 
-async function netJoin(code,host,isRetry=false){
- code=String(code).toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,4);
- if(code.length<4)return toast('Enter the 4-letter room code');
+async function netJoin(code,host,isRetry=false,opts={}){
+ const isQuick=!!(opts&&opts.quick);
+ code=isQuick?'':String(code).toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,4);
+ if(!isQuick&&code.length<4)return toast('Enter the 4-letter room code');
  if($('nm')){NET.nm=$('nm').value.trim().slice(0,12)||NET.nm;try{localStorage.setItem('mba_nm',NET.nm)}catch(e){}}
  const tok=++NET.jtok;
- if(!isRetry){NET.reconn=0;NET.connecting=1;NET.code=code;renderLob()}
+ if(!isRetry){NET.reconn=0;NET.connecting=1;NET.quick=isQuick?1:0;NET.code=code;NET.resumeToken='';renderLob()}
  const wsUrl=await detectWsUrl();
  if(tok!==NET.jtok)return;
+ if(isQuick&&!wsUrl){NET.connecting=0;NET.quick=0;renderLob();return toast('Quick Play requires a WebSocket game server.')}
  NET.modeLabel=wsUrl?'WebSocket Relay':'P2P WebRTC';
  const onDrop=msg=>{
+  if(NET.srvSim&&msg&&msg.includes('Disconnected')&&NET.reconn<3&&NET.code){
+   NET.reconn++;toast('Connection lost, reconnecting ('+NET.reconn+'/3)...');
+   try{NET.unsub&&NET.unsub()}catch(e){}
+   setTimeout(()=>{if(NET.code)netJoin(NET.code,NET.host?1:0,true,{resumeToken:NET.resumeToken})},900);
+   return;
+  }
   if(!host&&!NET.host&&msg&&msg.includes('Disconnected')&&NET.reconn<2&&NET.code){
    NET.reconn++;toast('Connection lost, reconnecting ('+NET.reconn+'/2)...');
    try{NET.unsub&&NET.unsub()}catch(e){}
@@ -3334,10 +3354,10 @@ async function netJoin(code,host,isRetry=false){
   const nh=NET.room&&NET.room.peers().find(q=>q.peer===newHostId);
   toast(nowHost?'👑 Host left — you are now the room host!':'👑 '+(nh?.presence?.nm||'Player')+' is now the room host!');
  };
- let room=null,attempts=host?3:2;
+ let room=null,attempts=(host||isQuick)?3:2;
  while(attempts--){
   try{
-   room=wsUrl?await joinWsRoom(wsUrl,'bma-'+code.toLowerCase(),!!host,onDrop,onHostChange):await joinP2PRoom('bma-'+code.toLowerCase(),!!host,onDrop);
+   room=wsUrl?await joinWsRoom(wsUrl,isQuick?'':'bma-'+code.toLowerCase(),!!host,onDrop,onHostChange,opts):await joinP2PRoom('bma-'+code.toLowerCase(),!!host,onDrop);
    if(tok!==NET.jtok){room.leave();return}
    break;
   }catch(e){
@@ -3345,23 +3365,29 @@ async function netJoin(code,host,isRetry=false){
    const c=e&&e.code;
    if(host&&c==='unavailable-id'&&attempts>0){code=mkCode();NET.code=code;continue}
    if(wsUrl&&(c==='ws_unreachable'||c==='ws_closed'||c==='timeout')&&attempts>0){await new Promise(r=>setTimeout(r,1200));if(tok!==NET.jtok)return;continue}
-   NET.connecting=0;renderLob();
+   NET.connecting=0;NET.quick=0;renderLob();
    if(c==='peer-unavailable')return toast('No open room with code '+code);
+   if(c==='server_busy')return toast('Server is full right now — try again in a moment.');
    if(c==='ice_timeout')return toast('Could not connect P2P (network/firewall may block WebRTC).');
    return toast('Could not open room ('+(c||'error')+')');
   }
  }
- NET.connecting=0;NET.reconn=0;
- NET.room=room;NET.on=1;NET.host=host?1:0;NET.cl=host?0:1;NET.srvSim=wsUrl&&room.srvSim?1:0;NET.modeLabel=wsUrl?(NET.srvSim?'Dedicated Server':'WebSocket Relay'):'P2P WebRTC';NET.code=code;NET.ingame=isRetry?NET.ingame:0;NET.cgid=isRetry?NET.cgid:0;
+ NET.connecting=0;NET.reconn=0;NET.quick=0;
+ const actualHost=wsUrl?!!room.isHost:!!host;
+ const actualCode=(room.roomCode||code).toUpperCase();
+ NET.room=room;NET.on=1;NET.host=actualHost?1:0;NET.cl=actualHost?0:1;NET.srvSim=wsUrl&&room.srvSim?1:0;NET.isPublic=!!room.isPublic;NET.resumeToken=room.resumeToken||'';
+ NET.modeLabel=wsUrl?(NET.srvSim?(NET.isPublic?'Public Matchmaking':'Dedicated Server'):'WebSocket Relay'):'P2P WebRTC';
+ NET.code=actualCode;NET.ingame=isRetry?NET.ingame:0;NET.cgid=isRetry?NET.cgid:0;
  NET.unsub=NET.room.onPeers(onPeers);
- await NET.room.presence(host?{nm:NET.nm,col:MY_COL,hat:MY_HAT,host:1,cfg:NET.cfg,ph:'lobby'}:{nm:NET.nm,col:MY_COL,hat:MY_HAT}).catch(()=>{});
+ await NET.room.presence(actualHost?{nm:NET.nm,col:MY_COL,hat:MY_HAT,host:1,cfg:NET.cfg,ph:'lobby'}:{nm:NET.nm,col:MY_COL,hat:MY_HAT}).catch(()=>{});
  if(tok!==NET.jtok)return;
- if(!host)NET.jt=setTimeout(()=>{if(NET.on&&!hostPeer()){toast('No open room with that code.');netLeave()}},12000);
+ if(!actualHost)NET.jt=setTimeout(()=>{if(NET.on&&!hostPeer()){toast('No open room with that code.');netLeave()}},12000);
  if(!isRetry)showLob();
 }
-function netLeave(){NET.jtok++;NET.reconn=0;TEST.active=false;if($('testov'))$('testov').style.display='none';try{NET.unsub&&NET.unsub();NET.room&&NET.room.leave()}catch(e){}clearTimeout(NET.nt);clearTimeout(NET.jt);NET.on=NET.host=NET.cl=NET.srvSim=NET.connecting=0;NET.room=null;NET.ingame=0;NET.cgid=0;NET.gid=0;NET.predSteps=[];P=[];S='menu';$('lob').style.display=$('nres').style.display='none';hideControls();$('ov').style.display='flex'}
+function netQuickPlay(){showLob();netJoin('',0,false,{quick:true})}
+function netLeave(){NET.jtok++;NET.reconn=0;NET.quick=0;NET.isPublic=0;NET.resumeToken='';TEST.active=false;if($('testov'))$('testov').style.display='none';try{NET.unsub&&NET.unsub();NET.room&&NET.room.leave()}catch(e){}clearTimeout(NET.nt);clearTimeout(NET.jt);NET.on=NET.host=NET.cl=NET.srvSim=NET.connecting=0;NET.room=null;NET.ingame=0;NET.cgid=0;NET.gid=0;NET.predSteps=[];P=[];S='menu';$('lob').style.display=$('nres').style.display='none';hideControls();$('ov').style.display='flex'}
 function onPeers(){if(!NET.on)return;const ps=NET.room.peers();
- if(NET.host&&!NET.srvSim){for(const p of P){if(p.net){const pe=ps.find(q=>q.peer==p.net);if(!pe){p.h=false;p.net=undefined;p.n=(p.n+'*').slice(0,13)}else{const d=pe.presence;p.nin=Array.isArray(d.in)?[+d.in[0]||0,+d.in[1]||0]:[0,0];p.nact=!!d.a;if((d.pc|0)>p.lpc){p.nap=true;p.lpc=d.pc|0}p.natk=!!d.k;if((d.pc2|0)>(p.lpc2|0)){p.nap2=true;p.lpc2=d.pc2|0}if((d.sq|0)>(p.lseq|0))p.lseq=d.sq|0;if((d.ec|0)>(p.lec|0)){p.lec=d.ec|0;const em=EMOTES[d.em|0];if(em){p.emo=em;p.emoT=2.2}}}}}}
+ if(NET.host&&!NET.srvSim){for(const p of P){if(p.net){const pe=ps.find(q=>q.peer==p.net);if(!pe){p.h=false;p._leftNet=p.net;p.net=undefined;p.n=(p.n+'*').slice(0,13)}else{const d=pe.presence;p.nin=Array.isArray(d.in)?[+d.in[0]||0,+d.in[1]||0]:[0,0];p.nact=!!d.a;if((d.pc|0)>p.lpc){p.nap=true;p.lpc=d.pc|0}p.natk=!!d.k;if((d.pc2|0)>(p.lpc2|0)){p.nap2=true;p.lpc2=d.pc2|0}if((d.sq|0)>(p.lseq|0))p.lseq=d.sq|0;if((d.ec|0)>(p.lec|0)){p.lec=d.ec|0;const em=EMOTES[d.em|0];if(em){p.emo=em;p.emoT=2.2}}}}}}
  else{const h=NET.srvSim?(ps.find(q=>q.peer==='__srv__')||ps.find(q=>q.presence.host)):ps.find(q=>q.presence.host);if(h){clearTimeout(NET.jt);clientSync(h.presence)}if(NET.srvSim&&!NET.host){const hp=ps.find(q=>q.presence.host);if(hp){clearTimeout(NET.jt);if(hp.presence.cfg)NET.cfg=hp.presence.cfg}}}
  if($('lob').style.display!=='none'){const sig=ps.filter(q=>q.peer!=='__srv__').map(q=>q.peer+(q.presence.nm||'')+(q.presence.col??'')+(q.presence.hat??'')+(q.presence.host?1:0)).join()+JSON.stringify(NET.cfg);if(sig!=NET.sig){NET.sig=sig;renderLob()}}}
 function clientSync(pr){if(pr.cfg)NET.cfg=pr.cfg;
@@ -3539,22 +3565,25 @@ function showRes(rs){NET.lastRs=rs;const r=$('nres');r.style.display='flex';hide
  if($('bl'))$('bl').onclick=()=>{clearTimeout(NET.nt);TEST.active=false;S='menu';P=[];hideControls();if(NET.srvSim)NET.room.cmd({cmd:'lobby'}).catch(()=>{});else NET.room.presence({ph:'lobby',rs:null,sn:null,ro:null}).catch(()=>{});r.style.display='none';showLob()}}
 function showLob(){$('lob').style.display='flex';$('ov').style.display='none';NET.sig='';renderLob()}
 function renderLob(){const L=$('lob');if(L.style.display=='none')return;
- if(NET.connecting){L.innerHTML=`<h2>Connecting...</h2><p class='sub'>Opening room ${esc(NET.code)}... (if hosted on Render, waking a sleeping server can take ~30s)</p><button class='g' id='lb'>Cancel</button>`;$('lb').onclick=netLeave;return}
+ if(NET.connecting){L.innerHTML=`<h2>Connecting...</h2><p class='sub'>${NET.quick?'Finding an open public match...':('Opening room '+esc(NET.code)+'...')} (if hosted on Render, waking a sleeping server can take ~30s)</p><button class='g' id='lb'>Cancel</button>`;$('lb').onclick=netLeave;return}
  if(!NET.on){L.innerHTML=`<h2>Play with friends</h2><p class='sub'>Share a room link or 4-letter code with friends — no account needed.</p><input id='nm' maxlength='12' placeholder='Your name' value='${esc(NET.nm)}'><div class='row'><button id='mk'>Create room</button></div><div class='row'><input id='cj' maxlength='4' placeholder='CODE' style='text-transform:uppercase;width:100px;text-align:center'><button id='jn'>Join</button></div><button class='g' id='lb'>Back</button>`;
   $('mk').onclick=()=>netJoin(mkCode(),1);$('jn').onclick=()=>netJoin($('cj').value,0);$('lb').onclick=()=>{L.style.display='none';$('ov').style.display='flex'};return}
  const pe=NET.room.peers().filter(q=>q.presence.nm),c=NET.cfg,ed=NET.host,hasHost=!!hostPeer();
  const opt=(a,v)=>a.map(x=>`<option value='${x}'${x==v?' selected':''}>${x}</option>`).join('');
  const hats=['No Hat','Straw Hat','Ninja Band','Cap','Horns','Halo','Shades','Top Hat'];
- L.innerHTML=`<h2>Room ${esc(NET.code)}</h2><span class='badge'>${esc(NET.modeLabel)}</span><div class='row'><input id='lk' readonly value='${LINK}#${esc(NET.code)}' size='34'><button id='cp'>Copy link</button></div>`+
+ L.innerHTML=`<h2>Room ${esc(NET.code)}</h2><span class='badge'>${esc(NET.modeLabel)}</span><div class='row'><input id='lk' readonly value='${LINK}#${esc(NET.code)}' size='30'><button id='cp'>Copy link</button><button class='g' id='cpc'>Copy code</button></div>`+
   `<div class='row' style='align-items:center'><button class='g' id='lcol' style='background:${COLS[MY_COL]};color:#111;padding:7px 12px'>🎨 Color</button><select id='lhat' style='padding:7px 10px'>${hats.map((h,i)=>`<option value='${i}'${i==MY_HAT?' selected':''}>${h}</option>`).join('')}</select></div>`+
   (ed||hasHost?`<div><b>Players (${pe.length})</b><ol>${pe.map(q=>`<li>${esc(q.presence.nm)}${q.presence.host?' 👑':''}${q.isMe&&q.sameTab?' (you)':''}</li>`).join('')}</ol></div>`:`<p class='sub'>Waiting for host info...</p>`)+
   (ed?`<div class='row'><select id='cm'><option value='mix'>Mix: All Modes</option><option value='mix:combat'>Playlist: Combat & Power-Ups</option><option value='mix:boss'>Playlist: Anime Boss Rush</option><option value='mix:race'>Playlist: Racing GP</option><option value='mix:stealth'>Playlist: Stealth & Hide</option>${Object.keys(TITLE).map(k=>`<option value='${k}'>${TITLE[k]}</option>`).join('')}</select><label>Rounds <select id='cr'>${opt([1,2,3,5,7,10],c.rounds)}</select></label><label>Seconds <select id='cs'>${opt([30,45,60,90,120,180],c.secs)}</select></label><label>Seats <select id='ce'>${opt([2,3,4,5,6,7,8],c.seats)}</select></label><label><input type='checkbox' id='cb'${c.bots?' checked':''}> bots</label><label><input type='checkbox' id='ct'${c.teams?' checked':''}> 🔴🔵 teams</label></div><div class='row'><button id='go'>Start game</button><button id='ltest' style='background:#a78bfa;color:#111;box-shadow:0 5px 0 #6d28d9'>🧪 Test Modes</button></div>`
    :(hasHost?`<p class='sub'>${PL_LABELS[c.mode]||esc(TITLE[c.mode]||c.mode)}, ${c.rounds} round(s), ${c.secs}s each, ${c.seats} seats${c.bots?', bots':''}${c.teams?', Teams':''}.<br>Waiting for the host to start...</p>`:''))+`<button class='g' id='lv'>Leave</button>`;
- $('lv').onclick=netLeave;$('cp').onclick=()=>{$('lk').select();try{navigator.clipboard.writeText($('lk').value)}catch(e){}toast('Link copied. Code: '+NET.code)};
+ $('lv').onclick=netLeave;$('cp').onclick=()=>{$('lk').select();try{navigator.clipboard.writeText($('lk').value)}catch(e){}toast('Link copied. Code: '+NET.code)};if($('cpc'))$('cpc').onclick=()=>{try{navigator.clipboard.writeText(NET.code)}catch(e){}toast('Room code copied: '+NET.code)};
  if($('lcol'))$('lcol').onclick=()=>{MY_COL=(MY_COL+1)%COLS.length;try{localStorage.setItem('mba_col',MY_COL)}catch(e){}syncCustomUI();NET.room.presence({col:MY_COL}).catch(()=>{});renderLob()};
  if($('lhat'))$('lhat').onchange=e=>{MY_HAT=+e.target.value||0;try{localStorage.setItem('mba_hat',MY_HAT)}catch(e){}syncCustomUI();NET.room.presence({hat:MY_HAT}).catch(()=>{})};
  if(ed){$('cm').value=$('cm').querySelector(`option[value='${c.mode}']`)?c.mode:'mix';const up=()=>{NET.cfg={mode:$('cm').value,rounds:+$('cr').value,secs:+$('cs').value,seats:+$('ce').value,bots:$('cb').checked?1:0,teams:$('ct').checked?1:0};NET.room.presence({cfg:NET.cfg}).catch(()=>{})};['cm','cr','cs','ce','cb','ct'].forEach(i=>$(i).onchange=up);$('go').onclick=()=>{TEST.active=false;up();hostStart()};if($('ltest'))$('ltest').onclick=openTestSetup}}
 $('net').onclick=()=>{$('ov').style.display='none';showLob()};
+if($('qplay'))$('qplay').onclick=netQuickPlay;
+if($('bpriv'))$('bpriv').onclick=()=>{if($('privov'))$('privov').style.display='flex'};
+if($('privok'))$('privok').onclick=()=>{if($('privov'))$('privov').style.display='none'};
 function hashJoin(){const c=location.hash.replace('#','').toUpperCase();if(c.length==4&&!NET.on&&!NET.connecting){showLob();netJoin(c,0)}}
 addEventListener('hashchange',hashJoin);setTimeout(hashJoin,300);
 /* loop */
@@ -3647,7 +3676,7 @@ requestAnimationFrame(frame);
 </script>
 <script type="module">
 try{
- const{createEngine3D}=await import('/public/engine3d.js');
+ const{createEngine3D}=await import('./public/engine3d.js');
  const eng=createEngine3D(document.getElementById('gl'),document.getElementById('c'),()=>{USE3D=false;syncViewMode();fit()});
  window.__mbaInit3D&&window.__mbaInit3D(eng);
 }catch(e){

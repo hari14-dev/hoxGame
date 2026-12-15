@@ -13,18 +13,85 @@ const PORT = Number(process.env.PORT || 3000);
 const INDEX_PATH = path.join(__dirname, 'index.html');
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const MAX_SIM_ROOMS = Number(process.env.MAX_SIM_ROOMS || 25);
+const MAX_ROOMS = Number(process.env.MAX_ROOMS || 200);
+const MAX_CONNS_PER_IP = Number(process.env.MAX_CONNS_PER_IP || 16);
+const MAX_CLIENT_FRAME_BYTES = 65536;
 const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
 };
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-/** @type {Map<string, { peers: Map<string, any>, useSrvSim: boolean, srvPresence: Record<string, any>, sim: any }>} */
+/** @type {Map<string, { peers: Map<string, any>, grace: Map<string, any>, isPublic: boolean, code: string, useSrvSim: boolean, srvPresence: Record<string, any>, sim: any }>} */
 const rooms = new Map();
+const ipConns = new Map();
 let nextPeerSeq = 1;
+
+function getClientIp(req) {
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0].trim().slice(0, 64);
+  return String(req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function mkRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  for (let k = 0; k < 20; k++) {
+    let c = '';
+    for (let i = 0; i < 4; i++) c += chars[crypto.randomInt(chars.length)];
+    if (!rooms.has('bma-' + c.toLowerCase())) return c;
+  }
+  return null;
+}
+
+function sanitizeName(v) {
+  return String(v || '').replace(/[\x00-\x1f<>]/g, '').trim().slice(0, 12) || 'Player';
+}
+
+function sanitizeCfg(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const secsAllow = [30, 45, 60, 90, 120, 180];
+  const s = Number(raw.secs) || 60;
+  const secs = secsAllow.includes(s) ? s : 60;
+  return {
+    mode: String(raw.mode || 'mix').slice(0, 24),
+    rounds: Math.max(1, Math.min(71, (raw.rounds | 0) || 3)),
+    secs,
+    seats: Math.max(2, Math.min(8, (raw.seats | 0) || 6)),
+    bots: raw.bots ? 1 : 0,
+    teams: raw.teams ? 1 : 0,
+  };
+}
+
+function sanitizePatch(raw, isHost) {
+  if (!raw || typeof raw !== 'object') return null;
+  const out = {};
+  let has = false;
+  const clamp1 = n => Math.max(-1, Math.min(1, Number.isFinite(+n) ? +n : 0));
+  if (Array.isArray(raw.in)) { out.in = [Math.round(clamp1(raw.in[0]) * 10) / 10, Math.round(clamp1(raw.in[1]) * 10) / 10]; has = true; }
+  if ('a' in raw) { out.a = raw.a ? 1 : 0; has = true; }
+  if ('k' in raw) { out.k = raw.k ? 1 : 0; has = true; }
+  if ('pc' in raw) { out.pc = Math.max(0, raw.pc | 0); has = true; }
+  if ('pc2' in raw) { out.pc2 = Math.max(0, raw.pc2 | 0); has = true; }
+  if ('sq' in raw) { out.sq = Math.max(0, raw.sq | 0); has = true; }
+  if ('em' in raw) { out.em = Math.max(0, Math.min(3, raw.em | 0)); has = true; }
+  if ('ec' in raw) { out.ec = Math.max(0, raw.ec | 0); has = true; }
+  if ('nm' in raw) { out.nm = sanitizeName(raw.nm); has = true; }
+  if ('col' in raw) { out.col = Math.max(0, Math.min(7, raw.col | 0)); has = true; }
+  if ('hat' in raw) { out.hat = Math.max(0, Math.min(7, raw.hat | 0)); has = true; }
+  if (isHost) {
+    if ('host' in raw) { out.host = raw.host ? 1 : null; has = true; }
+    if ('cfg' in raw) { out.cfg = sanitizeCfg(raw.cfg); has = true; }
+    if ('ph' in raw && (raw.ph === 'lobby' || raw.ph === 'play' || raw.ph === 'res')) { out.ph = raw.ph; has = true; }
+    for (const k of ['gid', 'm', 'ro', 'rs', 'sn', 'rnd']) {
+      if (k in raw) { out[k] = raw[k]; has = true; }
+    }
+  }
+  return has ? out : null;
+}
 
 let compiledGameScript = null;
 try {
@@ -40,17 +107,32 @@ globalThis.__srv = {
   },
   start(cfg, testCfg) {
     clearTimeout(NET.nt);
-    if (cfg && typeof cfg === 'object') NET.cfg = { ...NET.cfg, ...cfg };
+    if (cfg && typeof cfg === 'object') {
+      const m = String(cfg.mode || 'mix');
+      NET.cfg = { ...NET.cfg, ...cfg, mode: (TITLE[m] || m.startsWith('mix') || m === 'test') ? m : 'mix' };
+    }
     if (testCfg && testCfg.active && Array.isArray(testCfg.list) && testCfg.list.length) {
-      TEST.active = true;
-      TEST.manual = !!testCfg.manual;
-      TEST.list = [...testCfg.list];
-      NET.cfg.mode = 'test';
-      NET.cfg.rounds = TEST.list.length;
+      const cleanList = testCfg.list.filter(k => TITLE[k]).slice(0, 100);
+      if (cleanList.length) {
+        TEST.active = true;
+        TEST.manual = !!testCfg.manual;
+        TEST.list = cleanList;
+        NET.cfg.mode = 'test';
+        NET.cfg.rounds = TEST.list.length;
+      } else {
+        TEST.active = false;
+      }
     } else {
       TEST.active = false;
     }
     hostStart();
+  },
+  rejoinPeer(peerId, presence) {
+    const p = P.find(x => x._leftNet === peerId || x.net === peerId);
+    if (!p) return false;
+    p.net = peerId; p._leftNet = undefined; p.h = true;
+    if (presence && presence.nm) p.n = String(presence.nm).slice(0, 12);
+    return true;
   },
   retry() {
     clearTimeout(NET.nt);
@@ -205,6 +287,9 @@ function createRoomSim(roomData, broadcastSimPatch) {
     syncPeers() {
       ctx.__srv.syncPeers();
     },
+    rejoinPeer(peerId, presence) {
+      return ctx.__srv.rejoinPeer(peerId, presence);
+    },
     destroy() {
       stopLoop();
       for (const t of timers) clearTimeout(t);
@@ -265,7 +350,7 @@ function serveCachedFile(filePath, contentType, req, res) {
     }
   }
   if (req.headers['if-none-match'] === cached.etag) {
-    res.writeHead(304, { ETag: cached.etag, 'Cache-Control': 'no-cache' });
+    res.writeHead(304, { ETag: cached.etag, 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
     res.end();
     return;
   }
@@ -274,6 +359,8 @@ function serveCachedFile(filePath, contentType, req, res) {
     'Content-Length': cached.data.length,
     ETag: cached.etag,
     'Cache-Control': 'no-cache',
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
   });
   res.end(cached.data);
 }
@@ -326,7 +413,7 @@ function attachWs(socket, onMessage, onClose) {
       } else if (len === 127) {
         if (buf.length < 10) return;
         const bigLen = buf.readBigUInt64BE(2);
-        if (bigLen > 1048576n) {
+        if (bigLen > BigInt(MAX_CLIENT_FRAME_BYTES)) {
           close();
           return;
         }
@@ -334,7 +421,7 @@ function attachWs(socket, onMessage, onClose) {
         offset = 10;
       }
 
-      if (len > 1048576) {
+      if (len > MAX_CLIENT_FRAME_BYTES) {
         close();
         return;
       }
@@ -412,7 +499,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (urlPath === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
     res.end('ok');
     return;
   }
@@ -420,8 +507,9 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
     });
-    res.end('{"ws":true}');
+    res.end('{"ws":true,"srvSim":true}');
     return;
   }
   if (urlPath === '/' || urlPath === '/index.html') {
@@ -448,6 +536,23 @@ server.on('upgrade', (req, socket) => {
     socket.destroy();
     return;
   }
+  const clientIp = getClientIp(req);
+  const ipCount = ipConns.get(clientIp) || 0;
+  if (ipCount >= MAX_CONNS_PER_IP) {
+    socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  ipConns.set(clientIp, ipCount + 1);
+  let ipReleased = false;
+  const releaseIp = () => {
+    if (ipReleased) return;
+    ipReleased = true;
+    const c = (ipConns.get(clientIp) || 1) - 1;
+    if (c <= 0) ipConns.delete(clientIp);
+    else ipConns.set(clientIp, c);
+  };
+
   const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
   socket.setNoDelay(true);
   socket.write(
@@ -459,10 +564,18 @@ server.on('upgrade', (req, socket) => {
 
   let currentRoom = null;
   let peerEntry = null;
+  let msgTokens = 100;
+  let lastTokenAt = Date.now();
 
   const conn = attachWs(
     socket,
     raw => {
+      const nowMs = Date.now();
+      msgTokens = Math.min(100, msgTokens + ((nowMs - lastTokenAt) / 1000) * 75);
+      lastTokenAt = nowMs;
+      if (msgTokens < 1) { conn.close(); return; }
+      msgTokens--;
+
       let msg;
       try {
         msg = JSON.parse(raw);
@@ -476,23 +589,47 @@ server.on('upgrade', (req, socket) => {
       }
 
       if (msg.t === 'join' && !peerEntry) {
-        const roomName = String(msg.room || '').slice(0, 48);
-        const isHost = !!msg.host;
-        if (!roomName) {
-          conn.send({ t: 'err', code: 'bad_request' });
-          conn.close();
-          return;
-        }
-        let room = rooms.get(roomName);
-        if (isHost) {
-          if (room && [...room.peers.values()].some(p => p.isHost)) {
-            conn.send({ t: 'err', code: 'unavailable-id' });
-            conn.close();
-            return;
+        const quick = !!msg.quick;
+        let roomName = String(msg.room || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+        let isHost = !!msg.host;
+        const reqResume = typeof msg.resumeToken === 'string' ? msg.resumeToken.slice(0, 48) : '';
+        let room = null;
+        let roomCode = roomName.startsWith('bma-') ? roomName.slice(4).toUpperCase() : '';
+
+        if (quick) {
+          let best = null;
+          for (const [rName, rObj] of rooms) {
+            if (!rObj.isPublic) continue;
+            if (![...rObj.peers.values()].some(p => p.isHost)) continue;
+            const inLobby = !rObj.sim || !rObj.sim.isActive() || rObj.srvPresence?.ph === 'lobby';
+            const seats = rObj.srvPresence?.cfg?.seats || rObj.peers.values().next().value?.presence?.cfg?.seats || 6;
+            if (rObj.peers.size < Math.min(8, seats) && (inLobby || rObj.peers.size < 4)) {
+              if (!best || (inLobby && !best.inLobby) || rObj.peers.size > best.size) {
+                best = { rName, rObj, inLobby, size: rObj.peers.size };
+              }
+            }
           }
-          if (!room) {
+          if (best) {
+            roomName = best.rName;
+            room = best.rObj;
+            roomCode = room.code || roomName.slice(4).toUpperCase();
+            isHost = false;
+          } else {
+            if (rooms.size >= MAX_ROOMS) {
+              conn.send({ t: 'err', code: 'server_busy' });
+              conn.close();
+              return;
+            }
+            const code = mkRoomCode();
+            if (!code) { conn.send({ t: 'err', code: 'server_busy' }); conn.close(); return; }
+            roomName = 'bma-' + code.toLowerCase();
+            roomCode = code;
+            isHost = true;
             room = {
               peers: new Map(),
+              grace: new Map(),
+              isPublic: true,
+              code,
               useSrvSim: !!compiledGameScript && countActiveSimRooms() < MAX_SIM_ROOMS,
               srvPresence: {},
               sim: null,
@@ -500,24 +637,71 @@ server.on('upgrade', (req, socket) => {
             rooms.set(roomName, room);
           }
         } else {
-          if (!room || ![...room.peers.values()].some(p => p.isHost)) {
-            conn.send({ t: 'err', code: 'peer-unavailable' });
+          if (!roomName) {
+            conn.send({ t: 'err', code: 'bad_request' });
             conn.close();
             return;
           }
-          if (room.peers.size >= 16) {
-            conn.send({ t: 'err', code: 'room_full' });
-            conn.close();
-            return;
+          room = rooms.get(roomName);
+          if (isHost) {
+            if (room && [...room.peers.values()].some(p => p.isHost)) {
+              conn.send({ t: 'err', code: 'unavailable-id' });
+              conn.close();
+              return;
+            }
+            if (!room) {
+              if (rooms.size >= MAX_ROOMS) {
+                conn.send({ t: 'err', code: 'server_busy' });
+                conn.close();
+                return;
+              }
+              room = {
+                peers: new Map(),
+                grace: new Map(),
+                isPublic: false,
+                code: roomCode || roomName.slice(0, 6).toUpperCase(),
+                useSrvSim: !!compiledGameScript && countActiveSimRooms() < MAX_SIM_ROOMS,
+                srvPresence: {},
+                sim: null,
+              };
+              rooms.set(roomName, room);
+            }
+          } else {
+            const hasGrace = !!(reqResume && room && room.grace.has(reqResume));
+            if (!room || (!hasGrace && ![...room.peers.values()].some(p => p.isHost))) {
+              conn.send({ t: 'err', code: 'peer-unavailable' });
+              conn.close();
+              return;
+            }
+            if (!hasGrace && room.peers.size >= 16) {
+              conn.send({ t: 'err', code: 'room_full' });
+              conn.close();
+              return;
+            }
           }
         }
 
-        const id = 'p' + nextPeerSeq++;
+        let id = 'p' + nextPeerSeq++;
+        let initPresence = {};
+        let resumeTok = crypto.randomBytes(12).toString('hex');
+        const graceRec = reqResume && room.grace.get(reqResume);
+        if (graceRec && graceRec.expires > Date.now() && !room.peers.has(graceRec.id)) {
+          clearTimeout(graceRec.timer);
+          room.grace.delete(reqResume);
+          id = graceRec.id;
+          initPresence = graceRec.presence || {};
+          if (graceRec.isHost && ![...room.peers.values()].some(p => p.isHost)) isHost = true;
+          if (isHost) initPresence.host = 1;
+          else delete initPresence.host;
+          if (room.sim) room.sim.rejoinPeer(id, initPresence);
+        }
+
         currentRoom = roomName;
         peerEntry = {
           id,
           isHost,
-          presence: {},
+          resumeToken: resumeTok,
+          presence: initPresence,
           send: conn.send,
           sendFrame: conn.sendFrame,
           ping: conn.ping,
@@ -530,11 +714,14 @@ server.on('upgrade', (req, socket) => {
         conn.send({
           t: 'init',
           selfId: id,
+          roomCode: roomCode || room.code || '',
+          resumeToken: resumeTok,
+          isPublic: !!room.isPublic,
           srvSim: room.useSrvSim,
           srvPresence: Object.keys(room.srvPresence).length ? room.srvPresence : null,
           peers: list,
         });
-        const joinFrame = encodeTextFrame({ t: 'join', peer: id, presence: {} });
+        const joinFrame = encodeTextFrame({ t: 'join', peer: id, presence: initPresence });
         for (const p of room.peers.values()) {
           if (p.id !== id) p.sendFrame(joinFrame);
         }
@@ -557,7 +744,8 @@ server.on('upgrade', (req, socket) => {
           });
         }
         if (!room.sim) return;
-        if (msg.cmd === 'start') room.sim.start(msg.cfg, msg.test);
+        const cleanCfg = sanitizeCfg(msg.cfg);
+        if (msg.cmd === 'start') room.sim.start(cleanCfg, msg.test);
         else if (msg.cmd === 'retry') room.sim.retry();
         else if (msg.cmd === 'next') room.sim.next();
         else if (msg.cmd === 'lobby') room.sim.lobby();
@@ -565,21 +753,23 @@ server.on('upgrade', (req, socket) => {
       }
 
       if (msg.t === 'pr' && peerEntry && msg.patch && typeof msg.patch === 'object') {
-        mergePresence(peerEntry.presence, msg.patch);
+        const cleanPatch = sanitizePatch(msg.patch, peerEntry.isHost || !rooms.get(currentRoom)?.useSrvSim);
+        if (!cleanPatch) return;
+        mergePresence(peerEntry.presence, cleanPatch);
         const room = rooms.get(currentRoom);
         if (!room) return;
-        const keys = Object.keys(msg.patch);
+        const keys = Object.keys(cleanPatch);
         const snapOnly = keys.length === 1 && keys[0] === 'sn';
         const inputOnly = keys.every(
           k => k === 'in' || k === 'a' || k === 'pc' || k === 'k' || k === 'pc2' || k === 'sq',
         );
         if (room.useSrvSim) {
-          if (room.sim && (inputOnly || 'em' in msg.patch || 'ec' in msg.patch)) {
+          if (room.sim && (inputOnly || 'em' in cleanPatch || 'ec' in cleanPatch)) {
             room.sim.syncPeers();
           }
           if (inputOnly) return;
         }
-        const frameBuf = encodeTextFrame({ t: 'pr', peer: peerEntry.id, patch: msg.patch });
+        const frameBuf = encodeTextFrame({ t: 'pr', peer: peerEntry.id, patch: cleanPatch });
         for (const p of room.peers.values()) {
           if (p.id === peerEntry.id) continue;
           if (!room.useSrvSim && inputOnly && !peerEntry.isHost && !p.isHost) continue;
@@ -590,16 +780,38 @@ server.on('upgrade', (req, socket) => {
       }
     },
     () => {
+      releaseIp();
       if (!peerEntry || !currentRoom) return;
       const room = rooms.get(currentRoom);
       if (!room) return;
       room.peers.delete(peerEntry.id);
-      if (room.peers.size === 0) {
+      if (room.peers.size === 0 && (!room.sim || !room.sim.isActive())) {
         if (room.sim) { room.sim.destroy(); room.sim = null; }
         rooms.delete(currentRoom);
       } else {
+        if (room.useSrvSim && room.sim && room.sim.isActive()) {
+          const tok = peerEntry.resumeToken;
+          const rName = currentRoom;
+          const timer = setTimeout(() => {
+            const rm = rooms.get(rName);
+            if (!rm) return;
+            rm.grace.delete(tok);
+            if (rm.peers.size === 0 && rm.grace.size === 0) {
+              if (rm.sim) { rm.sim.destroy(); rm.sim = null; }
+              rooms.delete(rName);
+            }
+          }, 15000);
+          timer.unref?.();
+          room.grace.set(tok, {
+            id: peerEntry.id,
+            isHost: peerEntry.isHost,
+            presence: { ...peerEntry.presence },
+            expires: Date.now() + 15000,
+            timer,
+          });
+        }
         let hostFrame = null;
-        if (peerEntry.isHost) {
+        if (peerEntry.isHost && room.peers.size > 0) {
           const nextHost = room.peers.values().next().value;
           if (nextHost) {
             nextHost.isHost = true;

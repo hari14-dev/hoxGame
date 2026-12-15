@@ -1,0 +1,18 @@
+{
+  "name": "Mini Battle Arena",
+  "short_name": "Battle Arena",
+  "description": "71 fast 3D & 2D party mini-games. Play solo vs bots, Quick Play online, or with friends.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#14112b",
+  "theme_color": "#1e1b3f",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='36' fill='%231e1b3f'/><text x='96' y='132' font-size='112' text-anchor='middle'>⚔️</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
