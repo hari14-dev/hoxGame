@@ -5,12 +5,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const INDEX_PATH = path.join(__dirname, 'index.html');
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const MAX_SIM_ROOMS = Number(process.env.MAX_SIM_ROOMS || 25);
 const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
@@ -20,9 +22,202 @@ const MIME_TYPES = {
 };
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-/** @type {Map<string, Map<string, { id: string, isHost: boolean, presence: Record<string, any>, send: (obj: any) => void, close: () => void }>>} */
+/** @type {Map<string, { peers: Map<string, any>, useSrvSim: boolean, srvPresence: Record<string, any>, sim: any }>} */
 const rooms = new Map();
 let nextPeerSeq = 1;
+
+let compiledGameScript = null;
+try {
+  const html = fs.readFileSync(INDEX_PATH, 'utf8');
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  if (m) {
+    const bridge = `
+globalThis.__srv = {
+  setup(roomApi) {
+    NET.on = 1; NET.host = 1; NET.cl = 0; NET.srvSim = 0; NET.srvAll = 1;
+    NET.room = roomApi;
+    NET.gid = 0; NET.rid = 0; NET.sq = 0; NET.bn = 0; NET.evq = [];
+  },
+  start(cfg, testCfg) {
+    clearTimeout(NET.nt);
+    if (cfg && typeof cfg === 'object') NET.cfg = { ...NET.cfg, ...cfg };
+    if (testCfg && testCfg.active && Array.isArray(testCfg.list) && testCfg.list.length) {
+      TEST.active = true;
+      TEST.manual = !!testCfg.manual;
+      TEST.list = [...testCfg.list];
+      NET.cfg.mode = 'test';
+      NET.cfg.rounds = TEST.list.length;
+    } else {
+      TEST.active = false;
+    }
+    hostStart();
+  },
+  retry() {
+    clearTimeout(NET.nt);
+    if (S === 'end' && Array.isArray(NET.prevSer)) NET.ser = [...NET.prevSer];
+    NET.round = Math.max(0, NET.round - 1);
+    nextRound();
+  },
+  next() {
+    clearTimeout(NET.nt);
+    if (TEST.active && NET.round >= NET.list.length) {
+      const done = NET.list.length;
+      TEST.active = false; S = 'menu'; P = [];
+      NET.room.presence({ ph: 'lobby', rs: null, sn: null, ro: null, testDone: done });
+      return false;
+    }
+    nextRound();
+    return true;
+  },
+  lobby() {
+    clearTimeout(NET.nt);
+    TEST.active = false; S = 'menu'; P = [];
+    NET.room.presence({ ph: 'lobby', rs: null, sn: null, ro: null });
+  },
+  syncPeers() { onPeers(); },
+  tick(dt) {
+    if (S === 'count' || S === 'play' || S === 'end') {
+      simStep(dt);
+      return true;
+    }
+    return false;
+  },
+  snap() { return snap(); },
+  state() { return S; },
+  endTick(dt) {
+    if (S === 'end') T += dt;
+  }
+};`;
+    compiledGameScript = new vm.Script(m[1] + '\n;' + bridge, { filename: 'game-sim.js' });
+  }
+} catch (err) {
+  console.error('Failed to compile game simulation script:', err);
+}
+
+function createRoomSim(roomData, broadcastSimPatch) {
+  if (!compiledGameScript) return null;
+  const els = new Map();
+  const mkEl = id => ({
+    id, style: {}, dataset: {}, children: [], value: '60', textContent: '', innerHTML: '',
+    classList: { add() {}, remove() {}, toggle() {} },
+    querySelector: () => null, querySelectorAll: () => [], appendChild() {},
+    getContext: () => new Proxy({}, { get: () => () => {} }),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+  });
+  const timers = new Set();
+  const realSetTimeout = (fn, ms, ...a) => {
+    const t = setTimeout(() => { timers.delete(t); fn(...a); }, ms);
+    timers.add(t);
+    return t;
+  };
+  const realClearTimeout = t => { timers.delete(t); clearTimeout(t); };
+  let simNow = 1000;
+  const ctx = {
+    console, Math, Date, JSON, Set, Map, Array, Object, Number, String, Boolean, Promise, RegExp, Error,
+    performance: { now: () => simNow },
+    innerWidth: 1280, innerHeight: 720,
+    location: { href: 'http://localhost/', host: 'localhost', protocol: 'http:', hostname: 'localhost', hash: '', search: '' },
+    document: {
+      getElementById: id => els.get(id) || els.set(id, mkEl(id)).get(id),
+      querySelector: () => null, querySelectorAll: () => [],
+      createElement: mkEl, head: { appendChild() {} }, documentElement: {},
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    requestAnimationFrame: () => 1,
+    setTimeout: realSetTimeout, clearTimeout: realClearTimeout,
+    setInterval: () => 1, clearInterval() {}, queueMicrotask() {},
+    addEventListener() {}, fetch: async () => ({ ok: false, status: 404 }),
+  };
+  ctx.window = ctx; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  compiledGameScript.runInContext(ctx);
+
+  const roomApi = {
+    peers: () => [...roomData.peers.values()].map(p => ({
+      peer: p.id, isMe: false, sameTab: false, presence: p.presence,
+    })),
+    onPeers: () => () => {},
+    presence: patch => {
+      broadcastSimPatch(patch);
+      return Promise.resolve();
+    },
+    leave: () => Promise.resolve(),
+  };
+  ctx.__srv.setup(roomApi);
+
+  let loop = null;
+  let lastHr = 0;
+  let acc = 0;
+  let snapAcc = 0;
+
+  function stopLoop() {
+    if (loop) { clearInterval(loop); loop = null; }
+  }
+
+  function ensureLoop() {
+    if (loop) return;
+    lastHr = process.hrtime.bigint();
+    acc = 0;
+    snapAcc = 0;
+    loop = setInterval(() => {
+      const nowHr = process.hrtime.bigint();
+      const raw = Math.min(0.08, Number(nowHr - lastHr) / 1e9);
+      lastHr = nowHr;
+      simNow += raw * 1000;
+      acc += raw;
+      let steps = 0;
+      while (acc >= 1 / 60 && steps < 4) {
+        ctx.__srv.tick(1 / 60);
+        acc -= 1 / 60;
+        steps++;
+      }
+      if (steps >= 4) acc = 0;
+      const st = ctx.__srv.state();
+      if (st !== 'count' && st !== 'play' && st !== 'end') { stopLoop(); return; }
+      snapAcc += raw;
+      const snapRate = st === 'end' ? 0.12 : 0.030;
+      if (snapAcc >= snapRate) {
+        snapAcc = Math.min(snapRate, snapAcc - snapRate);
+        broadcastSimPatch({ sn: ctx.__srv.snap() });
+      }
+    }, 16);
+    loop.unref?.();
+  }
+
+  return {
+    isActive: () => !!loop,
+    start(cfg, testCfg) {
+      ctx.__srv.start(cfg, testCfg);
+      ensureLoop();
+    },
+    retry() {
+      ctx.__srv.retry();
+      ensureLoop();
+    },
+    next() {
+      const keepGoing = ctx.__srv.next();
+      if (keepGoing) ensureLoop(); else stopLoop();
+    },
+    lobby() {
+      stopLoop();
+      ctx.__srv.lobby();
+    },
+    syncPeers() {
+      ctx.__srv.syncPeers();
+    },
+    destroy() {
+      stopLoop();
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    },
+  };
+}
+
+function countActiveSimRooms() {
+  let c = 0;
+  for (const r of rooms.values()) if (r.useSrvSim && r.sim && r.sim.isActive()) c++;
+  return c;
+}
 
 function mergePresence(target, patch) {
   for (const k of Object.keys(patch)) {
@@ -285,22 +480,27 @@ server.on('upgrade', (req, socket) => {
         }
         let room = rooms.get(roomName);
         if (isHost) {
-          if (room && [...room.values()].some(p => p.isHost)) {
+          if (room && [...room.peers.values()].some(p => p.isHost)) {
             conn.send({ t: 'err', code: 'unavailable-id' });
             conn.close();
             return;
           }
           if (!room) {
-            room = new Map();
+            room = {
+              peers: new Map(),
+              useSrvSim: !!compiledGameScript && countActiveSimRooms() < MAX_SIM_ROOMS,
+              srvPresence: {},
+              sim: null,
+            };
             rooms.set(roomName, room);
           }
         } else {
-          if (!room || ![...room.values()].some(p => p.isHost)) {
+          if (!room || ![...room.peers.values()].some(p => p.isHost)) {
             conn.send({ t: 'err', code: 'peer-unavailable' });
             conn.close();
             return;
           }
-          if (room.size >= 16) {
+          if (room.peers.size >= 16) {
             conn.send({ t: 'err', code: 'room_full' });
             conn.close();
             return;
@@ -319,14 +519,43 @@ server.on('upgrade', (req, socket) => {
           backlog: conn.backlog,
           close: conn.close,
         };
-        room.set(id, peerEntry);
+        room.peers.set(id, peerEntry);
 
-        const list = [...room.values()].map(p => ({ peer: p.id, presence: p.presence }));
-        conn.send({ t: 'init', selfId: id, peers: list });
+        const list = [...room.peers.values()].map(p => ({ peer: p.id, presence: p.presence }));
+        conn.send({
+          t: 'init',
+          selfId: id,
+          srvSim: room.useSrvSim,
+          srvPresence: Object.keys(room.srvPresence).length ? room.srvPresence : null,
+          peers: list,
+        });
         const joinFrame = encodeTextFrame({ t: 'join', peer: id, presence: {} });
-        for (const p of room.values()) {
+        for (const p of room.peers.values()) {
           if (p.id !== id) p.sendFrame(joinFrame);
         }
+        return;
+      }
+
+      if (msg.t === 'cmd' && peerEntry && peerEntry.isHost) {
+        const room = rooms.get(currentRoom);
+        if (!room || !room.useSrvSim) return;
+        if (!room.sim) {
+          room.sim = createRoomSim(room, patch => {
+            mergePresence(room.srvPresence, patch);
+            const keys = Object.keys(patch);
+            const snOnly = keys.length === 1 && keys[0] === 'sn';
+            const frameBuf = encodeTextFrame({ t: 'pr', peer: '__srv__', patch });
+            for (const p of room.peers.values()) {
+              if (snOnly && p.backlog() > 16384) continue;
+              p.sendFrame(frameBuf);
+            }
+          });
+        }
+        if (!room.sim) return;
+        if (msg.cmd === 'start') room.sim.start(msg.cfg, msg.test);
+        else if (msg.cmd === 'retry') room.sim.retry();
+        else if (msg.cmd === 'next') room.sim.next();
+        else if (msg.cmd === 'lobby') room.sim.lobby();
         return;
       }
 
@@ -336,15 +565,21 @@ server.on('upgrade', (req, socket) => {
         if (!room) return;
         const keys = Object.keys(msg.patch);
         const snapOnly = keys.length === 1 && keys[0] === 'sn';
-        const inputOnly =
-          !peerEntry.isHost &&
-          keys.every(k => k === 'in' || k === 'a' || k === 'pc' || k === 'k' || k === 'pc2');
+        const inputOnly = keys.every(
+          k => k === 'in' || k === 'a' || k === 'pc' || k === 'k' || k === 'pc2' || k === 'sq',
+        );
+        if (room.useSrvSim) {
+          if (room.sim && (inputOnly || 'em' in msg.patch || 'ec' in msg.patch)) {
+            room.sim.syncPeers();
+          }
+          if (inputOnly) return;
+        }
         const frameBuf = encodeTextFrame({ t: 'pr', peer: peerEntry.id, patch: msg.patch });
-        for (const p of room.values()) {
+        for (const p of room.peers.values()) {
           if (p.id === peerEntry.id) continue;
-          if (inputOnly && !p.isHost) continue;
+          if (!room.useSrvSim && inputOnly && !peerEntry.isHost && !p.isHost) continue;
           // drop stale snapshots for a client whose connection is backed up, so it catches up instead of lagging further
-          if (snapOnly && p.backlog() > 4096) continue;
+          if (snapOnly && p.backlog() > 16384) continue;
           p.sendFrame(frameBuf);
         }
       }
@@ -353,12 +588,17 @@ server.on('upgrade', (req, socket) => {
       if (!peerEntry || !currentRoom) return;
       const room = rooms.get(currentRoom);
       if (!room) return;
-      room.delete(peerEntry.id);
-      if (room.size === 0) {
+      room.peers.delete(peerEntry.id);
+      if (room.peers.size === 0 || peerEntry.isHost) {
+        if (room.sim) { room.sim.destroy(); room.sim = null; }
+      } else if (room.sim) {
+        room.sim.syncPeers();
+      }
+      if (room.peers.size === 0) {
         rooms.delete(currentRoom);
       } else {
         const leftFrame = encodeTextFrame({ t: 'left', peer: peerEntry.id });
-        for (const p of room.values()) p.sendFrame(leftFrame);
+        for (const p of room.peers.values()) p.sendFrame(leftFrame);
       }
       peerEntry = null;
       currentRoom = null;
@@ -368,7 +608,7 @@ server.on('upgrade', (req, socket) => {
 
 const hbTimer = setInterval(() => {
   for (const room of rooms.values()) {
-    for (const p of room.values()) p.ping();
+    for (const p of room.peers.values()) p.ping();
   }
 }, 25000);
 hbTimer.unref?.();
