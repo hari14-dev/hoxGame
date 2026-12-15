@@ -392,15 +392,27 @@ function createPlayerRig() {
   };
 }
 
-export function createEngine3D(glCanvas, floorCanvas) {
+export function createEngine3D(glCanvas, floorCanvas, onContextLost) {
+  const isMobile =
+    (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(pointer:coarse)').matches) ||
+    (typeof window !== 'undefined' && window.innerWidth < 720);
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({
+      canvas: glCanvas,
+      antialias: !isMobile,
+      powerPreference: isMobile ? 'default' : 'high-performance',
+    });
   } catch {
     return null;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  glCanvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    if (onContextLost) onContextLost();
+  });
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.15 : 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -423,7 +435,7 @@ export function createEngine3D(glCanvas, floorCanvas) {
   const sun = new THREE.DirectionalLight(0xfff8ed, 1.35);
   sun.position.set(12, 28, 16);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.mapSize.set(isMobile ? 512 : 1024, isMobile ? 512 : 1024);
   sun.shadow.camera.left = -24;
   sun.shadow.camera.right = 24;
   sun.shadow.camera.top = 18;
@@ -825,8 +837,6 @@ export function createEngine3D(glCanvas, floorCanvas) {
         }
         rig.freezeIce.visible = (p.frzT || 0) > 0;
 
-        if (p.ouch > 0.45) shakeAmt = Math.max(shakeAmt, 0.25);
-
         if (p.me || p.h) {
           sumX += px;
           sumZ += pz;
@@ -857,9 +867,9 @@ export function createEngine3D(glCanvas, floorCanvas) {
       const tz = isEnd ? 0 : (cnt ? (sumZ / cnt) * (camMode === 1 ? 1 : 0.06) : 0);
       camCenter.x += (tx - camCenter.x) * Math.min(1, dt * 4);
       camCenter.z += (tz - camCenter.z) * Math.min(1, dt * 4);
-      shakeAmt = Math.max(0, shakeAmt - dt * 1.4);
-      const sx = shakeAmt ? (Math.random() - 0.5) * shakeAmt : 0;
-      const sy = shakeAmt ? (Math.random() - 0.5) * shakeAmt : 0;
+      shakeAmt = 0;
+      const sx = 0;
+      const sy = 0;
 
       if (isEnd) {
         camera.position.set(0 + sx, 11.5 + sy, 15.5);

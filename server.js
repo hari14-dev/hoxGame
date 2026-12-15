@@ -406,6 +406,11 @@ function attachWs(socket, onMessage, onClose) {
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+  if (urlPath === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
   if (urlPath === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('ok');
@@ -589,16 +594,28 @@ server.on('upgrade', (req, socket) => {
       const room = rooms.get(currentRoom);
       if (!room) return;
       room.peers.delete(peerEntry.id);
-      if (room.peers.size === 0 || peerEntry.isHost) {
-        if (room.sim) { room.sim.destroy(); room.sim = null; }
-      } else if (room.sim) {
-        room.sim.syncPeers();
-      }
       if (room.peers.size === 0) {
+        if (room.sim) { room.sim.destroy(); room.sim = null; }
         rooms.delete(currentRoom);
       } else {
+        let hostFrame = null;
+        if (peerEntry.isHost) {
+          const nextHost = room.peers.values().next().value;
+          if (nextHost) {
+            nextHost.isHost = true;
+            nextHost.presence.host = 1;
+            const cfg = peerEntry.presence.cfg || room.srvPresence?.cfg || nextHost.presence.cfg || null;
+            if (cfg) nextHost.presence.cfg = cfg;
+            hostFrame = encodeTextFrame({ t: 'host', peer: nextHost.id, cfg });
+          }
+          if (!room.useSrvSim && room.sim) { room.sim.destroy(); room.sim = null; }
+        }
+        if (room.sim) room.sim.syncPeers();
         const leftFrame = encodeTextFrame({ t: 'left', peer: peerEntry.id });
-        for (const p of room.peers.values()) p.sendFrame(leftFrame);
+        for (const p of room.peers.values()) {
+          if (hostFrame) p.sendFrame(hostFrame);
+          p.sendFrame(leftFrame);
+        }
       }
       peerEntry = null;
       currentRoom = null;

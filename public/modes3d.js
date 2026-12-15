@@ -2250,6 +2250,12 @@ export function createModes3D(scene, boardGroup) {
           fire: 0xf97316, freeze: 0x7dd3fc, giant: 0xfb923c, ghost: 0xc084fc,
           dizzy: 0xc084fc, trap: 0xf97316, swap: 0x38bdf8, repulse: 0xff5d73,
         };
+        (st.pwPads || []).forEach(([px, py]) => {
+          const pad = pools.rings.next();
+          pad.position.set(to3X(px), 0.06, to3Z(py));
+          pad.scale.setScalar(to3S(22));
+          pad.material.color.setHex(0x38bdf8);
+        });
         (st.PW.traps || []).forEach(tr => {
           const tp = pools.traps.next();
           tp.position.set(to3X(tr.x), 0.14, to3Z(tr.y));
